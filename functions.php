@@ -325,4 +325,308 @@ function getAvailablePermissions() {
         'auto_assign' => 'Automatische Zuteilung durchführen'
     ];
 }
+
+// ============================================
+// MPA-ABGABE FUNCTIONS
+// ============================================
+
+// Check if user is a teacher
+function isTeacherRole() {
+    return isset($_SESSION['role']) && $_SESSION['role'] === 'teacher';
+}
+
+// Check if topic submission is open
+function isSubmissionOpen() {
+    $start = getSetting('submission_start');
+    $end = getSetting('submission_end');
+    $now = date('Y-m-d H:i:s');
+    
+    return ($now >= $start && $now <= $end);
+}
+
+// Get submission status
+function getSubmissionStatus() {
+    $start = getSetting('submission_start');
+    $end = getSetting('submission_end');
+    $now = date('Y-m-d H:i:s');
+    
+    if ($now < $start) {
+        return 'upcoming';
+    } elseif ($now > $end) {
+        return 'closed';
+    } else {
+        return 'open';
+    }
+}
+
+// Check if teacher selection is enabled
+function isTeacherSelectionEnabled() {
+    return getSetting('enable_teacher_selection', '0') === '1';
+}
+
+// Get user's MPA topics
+function getUserTopics($userId) {
+    $db = getDB();
+    $stmt = $db->prepare("
+        SELECT t.*, s.name as subject_name, s.short_description as subject_description,
+               u.firstname as teacher_firstname, u.lastname as teacher_lastname
+        FROM mpa_topics t
+        JOIN subjects s ON t.subject_id = s.id
+        LEFT JOIN users u ON t.teacher_id = u.id
+        WHERE t.user_id = ?
+        ORDER BY t.topic_number ASC
+    ");
+    $stmt->execute([$userId]);
+    return $stmt->fetchAll();
+}
+
+// Get topics count for a user
+function getUserTopicsCount($userId) {
+    $db = getDB();
+    $stmt = $db->prepare("SELECT COUNT(*) as count FROM mpa_topics WHERE user_id = ?");
+    $stmt->execute([$userId]);
+    return $stmt->fetch()['count'];
+}
+
+// Get all active subjects
+function getActiveSubjects() {
+    $db = getDB();
+    $stmt = $db->query("SELECT * FROM subjects WHERE active = 1 ORDER BY name ASC");
+    return $stmt->fetchAll();
+}
+
+// Get all teachers
+function getTeachers() {
+    $db = getDB();
+    $stmt = $db->query("SELECT id, firstname, lastname, username FROM users WHERE role = 'teacher' ORDER BY lastname, firstname ASC");
+    return $stmt->fetchAll();
+}
+
+// Submit a new MPA topic
+function submitTopic($userId, $topicNumber, $subjectId, $teacherId, $topicTitle, $topicDescription) {
+    $db = getDB();
+    
+    // Check if topic number is valid (1-3)
+    if ($topicNumber < 1 || $topicNumber > 3) {
+        return ['success' => false, 'message' => 'Ungültige Themennummer.'];
+    }
+    
+    // Check if user already has a topic with this number
+    $stmt = $db->prepare("SELECT id FROM mpa_topics WHERE user_id = ? AND topic_number = ?");
+    $stmt->execute([$userId, $topicNumber]);
+    if ($stmt->fetch()) {
+        return ['success' => false, 'message' => 'Sie haben bereits ein Thema mit dieser Nummer eingereicht.'];
+    }
+    
+    // If teacher selection is not enabled, set teacher_id to NULL
+    if (!isTeacherSelectionEnabled()) {
+        $teacherId = null;
+    }
+    
+    try {
+        $stmt = $db->prepare("
+            INSERT INTO mpa_topics (user_id, subject_id, teacher_id, topic_number, topic_title, topic_description, status)
+            VALUES (?, ?, ?, ?, ?, ?, 'pending')
+        ");
+        $stmt->execute([$userId, $subjectId, $teacherId, $topicNumber, $topicTitle, $topicDescription]);
+        return ['success' => true, 'message' => 'Thema erfolgreich eingereicht!'];
+    } catch (PDOException $e) {
+        return ['success' => false, 'message' => 'Fehler beim Einreichen des Themas: ' . $e->getMessage()];
+    }
+}
+
+// Update an existing MPA topic
+function updateTopic($topicId, $userId, $subjectId, $teacherId, $topicTitle, $topicDescription) {
+    $db = getDB();
+    
+    // Verify the topic belongs to the user
+    $stmt = $db->prepare("SELECT user_id, status FROM mpa_topics WHERE id = ?");
+    $stmt->execute([$topicId]);
+    $topic = $stmt->fetch();
+    
+    if (!$topic || $topic['user_id'] != $userId) {
+        return ['success' => false, 'message' => 'Thema nicht gefunden oder keine Berechtigung.'];
+    }
+    
+    // Don't allow editing approved topics
+    if ($topic['status'] === 'approved') {
+        return ['success' => false, 'message' => 'Genehmigte Themen können nicht mehr bearbeitet werden.'];
+    }
+    
+    // If teacher selection is not enabled, set teacher_id to NULL
+    if (!isTeacherSelectionEnabled()) {
+        $teacherId = null;
+    }
+    
+    try {
+        $stmt = $db->prepare("
+            UPDATE mpa_topics 
+            SET subject_id = ?, teacher_id = ?, topic_title = ?, topic_description = ?, status = 'pending'
+            WHERE id = ?
+        ");
+        $stmt->execute([$subjectId, $teacherId, $topicTitle, $topicDescription, $topicId]);
+        return ['success' => true, 'message' => 'Thema erfolgreich aktualisiert!'];
+    } catch (PDOException $e) {
+        return ['success' => false, 'message' => 'Fehler beim Aktualisieren des Themas: ' . $e->getMessage()];
+    }
+}
+
+// Delete a topic (only if pending or rejected)
+function deleteTopic($topicId, $userId) {
+    $db = getDB();
+    
+    // Verify the topic belongs to the user
+    $stmt = $db->prepare("SELECT user_id, status FROM mpa_topics WHERE id = ?");
+    $stmt->execute([$topicId]);
+    $topic = $stmt->fetch();
+    
+    if (!$topic || $topic['user_id'] != $userId) {
+        return ['success' => false, 'message' => 'Thema nicht gefunden oder keine Berechtigung.'];
+    }
+    
+    // Don't allow deleting approved topics
+    if ($topic['status'] === 'approved') {
+        return ['success' => false, 'message' => 'Genehmigte Themen können nicht gelöscht werden.'];
+    }
+    
+    try {
+        $stmt = $db->prepare("DELETE FROM mpa_topics WHERE id = ?");
+        $stmt->execute([$topicId]);
+        return ['success' => true, 'message' => 'Thema erfolgreich gelöscht!'];
+    } catch (PDOException $e) {
+        return ['success' => false, 'message' => 'Fehler beim Löschen des Themas: ' . $e->getMessage()];
+    }
+}
+
+// Get topics assigned to a teacher
+function getTeacherTopics($teacherId) {
+    $db = getDB();
+    $stmt = $db->prepare("
+        SELECT t.*, s.name as subject_name,
+               u.firstname as student_firstname, u.lastname as student_lastname, u.class as student_class
+        FROM mpa_topics t
+        JOIN subjects s ON t.subject_id = s.id
+        JOIN users u ON t.user_id = u.id
+        WHERE t.teacher_id = ?
+        ORDER BY t.status ASC, t.submitted_at DESC
+    ");
+    $stmt->execute([$teacherId]);
+    return $stmt->fetchAll();
+}
+
+// Approve a topic (teacher action)
+function approveTopic($topicId, $teacherId) {
+    $db = getDB();
+    
+    // Verify the topic is assigned to this teacher
+    $stmt = $db->prepare("SELECT teacher_id FROM mpa_topics WHERE id = ?");
+    $stmt->execute([$topicId]);
+    $topic = $stmt->fetch();
+    
+    if (!$topic || $topic['teacher_id'] != $teacherId) {
+        return ['success' => false, 'message' => 'Thema nicht gefunden oder keine Berechtigung.'];
+    }
+    
+    try {
+        $stmt = $db->prepare("UPDATE mpa_topics SET status = 'approved', rejection_reason = NULL WHERE id = ?");
+        $stmt->execute([$topicId]);
+        return ['success' => true, 'message' => 'Thema genehmigt!'];
+    } catch (PDOException $e) {
+        return ['success' => false, 'message' => 'Fehler beim Genehmigen: ' . $e->getMessage()];
+    }
+}
+
+// Reject a topic (teacher action)
+function rejectTopic($topicId, $teacherId, $reason) {
+    $db = getDB();
+    
+    // Verify the topic is assigned to this teacher
+    $stmt = $db->prepare("SELECT teacher_id FROM mpa_topics WHERE id = ?");
+    $stmt->execute([$topicId]);
+    $topic = $stmt->fetch();
+    
+    if (!$topic || $topic['teacher_id'] != $teacherId) {
+        return ['success' => false, 'message' => 'Thema nicht gefunden oder keine Berechtigung.'];
+    }
+    
+    try {
+        $stmt = $db->prepare("UPDATE mpa_topics SET status = 'rejected', rejection_reason = ? WHERE id = ?");
+        $stmt->execute([$reason, $topicId]);
+        return ['success' => true, 'message' => 'Thema abgelehnt!'];
+    } catch (PDOException $e) {
+        return ['success' => false, 'message' => 'Fehler beim Ablehnen: ' . $e->getMessage()];
+    }
+}
+
+// Admin: Add a new subject
+function addSubject($name, $description, $shortDescription) {
+    if (!isAdmin()) {
+        return ['success' => false, 'message' => 'Keine Berechtigung.'];
+    }
+    
+    $db = getDB();
+    try {
+        $stmt = $db->prepare("
+            INSERT INTO subjects (name, description, short_description, active)
+            VALUES (?, ?, ?, 1)
+        ");
+        $stmt->execute([$name, $description, $shortDescription]);
+        return ['success' => true, 'message' => 'Fach erfolgreich hinzugefügt!'];
+    } catch (PDOException $e) {
+        return ['success' => false, 'message' => 'Fehler beim Hinzufügen: ' . $e->getMessage()];
+    }
+}
+
+// Admin: Update a subject
+function updateSubject($subjectId, $name, $description, $shortDescription, $active) {
+    if (!isAdmin()) {
+        return ['success' => false, 'message' => 'Keine Berechtigung.'];
+    }
+    
+    $db = getDB();
+    try {
+        $stmt = $db->prepare("
+            UPDATE subjects 
+            SET name = ?, description = ?, short_description = ?, active = ?
+            WHERE id = ?
+        ");
+        $stmt->execute([$name, $description, $shortDescription, $active, $subjectId]);
+        return ['success' => true, 'message' => 'Fach erfolgreich aktualisiert!'];
+    } catch (PDOException $e) {
+        return ['success' => false, 'message' => 'Fehler beim Aktualisieren: ' . $e->getMessage()];
+    }
+}
+
+// Admin: Delete a subject
+function deleteSubject($subjectId) {
+    if (!isAdmin()) {
+        return ['success' => false, 'message' => 'Keine Berechtigung.'];
+    }
+    
+    $db = getDB();
+    
+    // Check if there are topics with this subject
+    $stmt = $db->prepare("SELECT COUNT(*) as count FROM mpa_topics WHERE subject_id = ?");
+    $stmt->execute([$subjectId]);
+    $count = $stmt->fetch()['count'];
+    
+    if ($count > 0) {
+        return ['success' => false, 'message' => 'Fach kann nicht gelöscht werden, da es bereits Themen enthält.'];
+    }
+    
+    try {
+        $stmt = $db->prepare("DELETE FROM subjects WHERE id = ?");
+        $stmt->execute([$subjectId]);
+        return ['success' => true, 'message' => 'Fach erfolgreich gelöscht!'];
+    } catch (PDOException $e) {
+        return ['success' => false, 'message' => 'Fehler beim Löschen: ' . $e->getMessage()];
+    }
+}
+
+// Get all subjects (for admin)
+function getAllSubjects() {
+    $db = getDB();
+    $stmt = $db->query("SELECT * FROM subjects ORDER BY active DESC, name ASC");
+    return $stmt->fetchAll();
+}
 ?>

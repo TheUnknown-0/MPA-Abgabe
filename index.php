@@ -485,7 +485,7 @@ $regEnd = getSetting('registration_end');
                     <i class="fas fa-graduation-cap text-white text-lg"></i>
                 </div>
                 <div>
-                    <h1 class="text-lg font-bold text-gray-800 leading-tight">Berufsmesse</h1>
+                    <h1 class="text-lg font-bold text-gray-800 leading-tight">MPA-Abgabe</h1>
                     <p class="text-xs text-gray-400">2026</p>
                 </div>
             </div>
@@ -494,13 +494,19 @@ $regEnd = getSetting('registration_end');
         <!-- Navigation -->
         <div class="flex-1 overflow-y-auto sidebar-scroll px-4 py-4">
             <nav class="space-y-1">
-                <?php if (!isTeacher()): ?>
+                <?php if (!isTeacher() && !isTeacherRole()): ?>
                 <div class="nav-group-title">Übersicht</div>
                 
                 <!-- Dashboard als Startseite -->
                 <a href="?page=dashboard" class="nav-link <?php echo $currentPage === 'dashboard' ? 'active' : ''; ?>">
                     <i class="fas fa-home"></i>
                     <span>Dashboard</span>
+                </a>
+
+                <!-- MPA Themen Einreichung -->
+                <a href="?page=mpa-submission" class="nav-link <?php echo $currentPage === 'mpa-submission' ? 'active' : ''; ?>">
+                    <i class="fas fa-clipboard-list"></i>
+                    <span>MPA Themen</span>
                 </a>
 
                 <!-- Unternehmen -->
@@ -510,12 +516,17 @@ $regEnd = getSetting('registration_end');
                 </a>
                 <?php endif; ?>
 
-                <?php if (isTeacher() && !isAdmin()): ?>
+                <?php if ((isTeacher() || isTeacherRole()) && !isAdmin()): ?>
                 <div class="nav-group-title">Lehrer</div>
                 
                 <a href="?page=teacher-dashboard" class="nav-link <?php echo $currentPage === 'teacher-dashboard' ? 'active' : ''; ?>">
                     <i class="fas fa-chalkboard-teacher"></i>
                     <span>Übersicht</span>
+                </a>
+                
+                <a href="?page=teacher-mpa-dashboard" class="nav-link <?php echo $currentPage === 'teacher-mpa-dashboard' ? 'active' : ''; ?>">
+                    <i class="fas fa-clipboard-check"></i>
+                    <span>MPA Themen prüfen</span>
                 </a>
                 
                 <a href="?page=exhibitors" class="nav-link <?php echo $currentPage === 'exhibitors' ? 'active' : ''; ?>">
@@ -532,6 +543,13 @@ $regEnd = getSetting('registration_end');
                 <a href="?page=admin-dashboard" class="nav-link <?php echo $currentPage === 'admin-dashboard' ? 'active' : ''; ?>">
                     <i class="fas fa-tachometer-alt"></i>
                     <span>Admin-Dashboard</span>
+                </a>
+                <?php endif; ?>
+                
+                <?php if (isAdmin()): ?>
+                <a href="?page=admin-subjects" class="nav-link <?php echo $currentPage === 'admin-subjects' ? 'active' : ''; ?>">
+                    <i class="fas fa-book"></i>
+                    <span>MPA Fächer</span>
                 </a>
                 <?php endif; ?>
                 
@@ -706,12 +724,31 @@ $regEnd = getSetting('registration_end');
                         $pageLoaded = true;
                     }
                     break;
+                // MPA-specific pages
+                case 'mpa-submission':
+                    include 'pages/mpa-submission.php';
+                    $pageLoaded = true;
+                    break;
+                case 'admin-subjects':
+                    if (isAdmin()) {
+                        include 'pages/admin-subjects.php';
+                        $pageLoaded = true;
+                    }
+                    break;
+                case 'teacher-mpa-dashboard':
+                    if (isTeacherRole() || isAdmin()) {
+                        include 'pages/teacher-mpa-dashboard.php';
+                        $pageLoaded = true;
+                    }
+                    break;
             }
             
             // Fallback zum Dashboard wenn keine Seite geladen wurde
             if (!$pageLoaded) {
                 if (isTeacher()) {
                     include 'pages/teacher-dashboard.php';
+                } elseif (isTeacherRole()) {
+                    include 'pages/teacher-mpa-dashboard.php';
                 } else {
                     include 'pages/dashboard.php';
                 }
